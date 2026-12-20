@@ -1026,15 +1026,21 @@ export default function App() {
       URL.revokeObjectURL(downloadItem.url);
       setDownloadItem(null);
     }
+    const estTotalSec =
+      exportConfig.rangeMode === 'whole'
+        ? Math.max(0.5, fingerprint?.duration || 1)
+        : Math.max(0.5, exportConfig.endSec - exportConfig.startSec);
     setIsRecording(true);
     setExportProgress({
       progress: 0,
       elapsedSec: 0,
-      totalSec:
-        exportConfig.rangeMode === 'whole'
-          ? Math.max(0.5, fingerprint?.duration || 1)
-          : Math.max(0.5, exportConfig.endSec - exportConfig.startSec),
-      mimeType: 'video/webm',
+      totalSec: estTotalSec,
+      mimeType: 'video/mp4',
+      frameIndex: 0,
+      totalFrames: Math.max(1, Math.round(estTotalSec * exportConfig.fps)),
+      phase: 'analyzing',
+      mode: 'webcodecs-mp4',
+      etaSec: null,
     });
     const ok = await engine.startExport(exportConfig);
     if (!ok) {

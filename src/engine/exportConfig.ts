@@ -21,11 +21,19 @@ export interface ExportConfig {
   endSec: number;
 }
 
+export type ExportPhase = 'analyzing' | 'rendering' | 'finalizing';
+export type ExportMode = 'webcodecs-mp4' | 'webcodecs-webm' | 'mediarecorder';
+
 export interface ExportProgress {
   progress: number; // 0..1
   elapsedSec: number;
   totalSec: number;
   mimeType: string;
+  frameIndex: number;
+  totalFrames: number;
+  phase: ExportPhase;
+  mode: ExportMode;
+  etaSec: number | null;
 }
 
 export interface CompletedExportInfo {
@@ -38,6 +46,19 @@ export interface CompletedExportInfo {
   fps: ExportFps;
   quality: ExportQuality;
   mimeType: string;
+  mode?: ExportMode;
+}
+
+export function formatExportModeLabel(mode: ExportMode): string {
+  switch (mode) {
+    case 'webcodecs-mp4':
+      return 'WebCodecs · MP4 (H.264/AAC)';
+    case 'webcodecs-webm':
+      return 'WebCodecs · WebM (VP9/Opus)';
+    case 'mediarecorder':
+    default:
+      return 'Fallback · MediaRecorder';
+  }
 }
 
 export function createDefaultExportConfig(duration: number): ExportConfig {

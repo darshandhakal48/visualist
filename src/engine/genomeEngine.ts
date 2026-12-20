@@ -1,5 +1,5 @@
 import type { AudioBands } from './audioMath';
-import { AudioReactor, resolveSyncedAudioTime } from './audioReactor';
+import { AudioReactor, resolveSyncedAudioTime, type ReactorSnapshot } from './audioReactor';
 import {
   DEFAULT_TEXT_OVERLAY,
   evaluateChoreography,
@@ -23,6 +23,16 @@ import {
   type ExportConfig,
   type ExportProgress,
 } from './exportConfig';
+import {
+  decodeAudioFileToBuffer,
+  extractAudioBufferChannels,
+  mixdownToMono,
+  precomputeAudioFrames,
+} from './offlineAudioAnalyzer';
+import {
+  probeWebCodecsExportTarget,
+  runOfflineWebCodecsExport,
+} from './offlineExporter';
 import { ComposableLayerRenderer, type LayerRenderEnv } from './genomeLayers';
 import {
   AdaptivePerfMonitor,
@@ -99,6 +109,8 @@ export class GenomeEngine {
   private audioEl: HTMLAudioElement | null = null;
   private audioSrcNode: MediaElementAudioSourceNode | null = null;
   private objectUrl: string | null = null;
+  private sourceFile: File | null = null;
+  private decodedAudioBuffer: AudioBuffer | null = null;
 
   private readonly freqData = new Uint8Array(1024);
   private readonly reactor: AudioReactor;
@@ -132,6 +144,8 @@ export class GenomeEngine {
   private recorder: MediaRecorder | null = null;
   private recChunks: Blob[] = [];
   private isRecording = false;
+  private isOfflineExporting = false;
+  private exportAbortController: AbortController | null = null;
   private isExportCancelled = false;
   private exportStartSec = 0;
   private exportEndSec = 0;
@@ -142,11 +156,17 @@ export class GenomeEngine {
   private exportFpsLabel: ExportConfig['fps'] = 60;
   private exportWidthLabel = 1080;
   private exportHeightLabel = 1920;
+  private lastFallbackProgressMs = 0;
   private exportSnapshot: {
     profile: RenderProfile;
     width: number;
     height: number;
     time: number;
+    rawTime: number;
+    flowTime: number;
+    palette: ChromaticPaletteRgb;
+    smoothedBgLum: number;
+    lumSampleFrame: number;
     wasPlaying: boolean;
     wasMuted: boolean;
     wasLoop: boolean;
@@ -337,6 +357,8 @@ export class GenomeEngine {
   async attachAudioFile(file: File, knownDuration = 0, seedBpm = 120): Promise<void> {
     this.duration = knownDuration;
     this.playbackClock = 0;
+    this.sourceFile = file;
+    this.decodedAudioBuffer = null;
     this.reactor.reset(seedBpm);
 
     if (!this.audioCtx) {
@@ -498,6 +520,8 @@ export class GenomeEngine {
     const snap = this.exportSnapshot;
     this.exportSnapshot = null;
     this.isRecording = false;
+    this.isOfflineExporting = false;
+    this.exportAbortController = null;
     this.recorder = null;
     this.previewRangeEndSec = null;
 
@@ -509,6 +533,12 @@ export class GenomeEngine {
       this.outCanvas.height = snap.height;
       this.compCanvas.width = snap.width;
       this.compCanvas.height = snap.height;
+      this.rawTime = snap.rawTime;
+      this.flowTime = snap.flowTime;
+      this.currentPalette = snap.palette;
+      this.smoothedBgLum = snap.smoothedBgLum;
+      this.lumSampleFrame = snap.lumSampleFrame;
+      this.crossfadeAlpha = 0;
       this.post.clearTrails();
 
       if (this.audioEl) {
@@ -522,51 +552,223 @@ export class GenomeEngine {
         this.audioEl.pause();
       }
     }
+
+    if (!this.disposed && !document.hidden && this.rafId === null) {
+      this.start();
+    }
   }
 
-  async startExport(config: ExportConfig): Promise<boolean> {
-    if (this.isRecording) return false;
-    const win = resolveExportWindow(config, this.duration || 10);
-    const { mimeType, extension } = pickSupportedVideoMime();
-
-    // Snapshot user preview state for guaranteed restoration in finally/stop/cancel
+  private captureExportSnapshot(): void {
     this.exportSnapshot = {
       profile: this.profile,
       width: this.width,
       height: this.height,
       time: this.getCurrentTime(),
+      rawTime: this.rawTime,
+      flowTime: this.flowTime,
+      palette: {
+        baseBg: { ...this.currentPalette.baseBg },
+        shadowTint: { ...this.currentPalette.shadowTint },
+        primary: { ...this.currentPalette.primary },
+        secondary: { ...this.currentPalette.secondary },
+        accent: { ...this.currentPalette.accent },
+        highlight: { ...this.currentPalette.highlight },
+        ink: { ...this.currentPalette.ink },
+      },
+      smoothedBgLum: this.smoothedBgLum,
+      lumSampleFrame: this.lumSampleFrame,
       wasPlaying: Boolean(this.audioEl && !this.audioEl.paused),
       wasMuted: this.audioEl ? this.audioEl.muted : this.isMuted,
       wasLoop: this.audioEl ? this.audioEl.loop : true,
     };
+  }
 
+  private pauseLiveLoopForExport(): void {
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    if (this.audioEl && !this.audioEl.paused) {
+      this.audioEl.pause();
+    }
+    if (this.audioCtx && this.audioCtx.state === 'running') {
+      this.audioCtx.suspend().catch(() => {});
+    }
+  }
+
+  private applyExportCanvasDims(config: ExportConfig): { width: number; height: number } {
+    const dims = getExportDimensions(this.aspectRatio, config.resolution);
+    this.exportWidthLabel = dims.width;
+    this.exportHeightLabel = dims.height;
+    this.profile = getExportRenderProfile(this.deviceTier, config.quality);
+    this.width = dims.width;
+    this.height = dims.height;
+    this.outCanvas.width = dims.width;
+    this.outCanvas.height = dims.height;
+    this.compCanvas.width = dims.width;
+    this.compCanvas.height = dims.height;
+    this.crossfadeAlpha = 0;
+    this.post.clearTrails();
+    return dims;
+  }
+
+  async startExport(config: ExportConfig): Promise<boolean> {
+    if (this.isRecording || this.isOfflineExporting) return false;
+    const win = resolveExportWindow(config, this.duration || 10);
+    const dims = getExportDimensions(this.aspectRatio, config.resolution);
+    const bitrate = getExportBitrate(config.quality, config.resolution, config.fps);
+    const totalFrames = Math.max(1, Math.round(win.lengthSec * config.fps));
+
+    this.captureExportSnapshot();
     this.isExportCancelled = false;
     this.previewRangeEndSec = null;
     this.exportStartSec = win.startSec;
     this.exportEndSec = win.endSec;
-    this.exportMime = mimeType;
-    this.exportExt = extension;
     this.exportQualityLabel = config.quality;
     this.exportResolutionLabel = config.resolution;
     this.exportFpsLabel = config.fps;
 
+    // 1. Primary path: deterministic offline WebCodecs + mediabunny muxing
+    if (this.sourceFile || this.decodedAudioBuffer) {
+      const sampleRate = this.decodedAudioBuffer?.sampleRate ?? this.audioCtx?.sampleRate ?? 48000;
+      const channelCount = this.decodedAudioBuffer?.numberOfChannels ?? 2;
+      const target = await probeWebCodecsExportTarget(
+        dims.width,
+        dims.height,
+        config.fps,
+        bitrate,
+        sampleRate,
+        channelCount,
+      );
+
+      if (target) {
+        this.isOfflineExporting = true;
+        this.isRecording = true;
+        this.exportMime = target.mimeType;
+        this.exportExt = target.extension;
+        const abortController = new AbortController();
+        this.exportAbortController = abortController;
+
+        try {
+          this.pauseLiveLoopForExport();
+          this.applyExportCanvasDims(config);
+
+          this.callbacks.onExportProgress?.({
+            progress: 0,
+            elapsedSec: 0,
+            totalSec: win.lengthSec,
+            mimeType: target.mimeType,
+            frameIndex: 0,
+            totalFrames,
+            phase: 'analyzing',
+            mode: target.mode,
+            etaSec: null,
+          });
+
+          if (!this.decodedAudioBuffer && this.sourceFile) {
+            this.decodedAudioBuffer = await decodeAudioFileToBuffer(this.sourceFile);
+          }
+          if (!this.decodedAudioBuffer) {
+            throw new Error('Could not decode audio buffer for offline export.');
+          }
+          if (abortController.signal.aborted) {
+            return false;
+          }
+
+          const channels = extractAudioBufferChannels(this.decodedAudioBuffer);
+          const mono = mixdownToMono(channels);
+          const analysis = precomputeAudioFrames(
+            mono,
+            this.decodedAudioBuffer.sampleRate,
+            win.startSec,
+            win.endSec,
+            config.fps,
+            this.scratchBands.bpm || 120,
+          );
+
+          // Reset deterministic animation state to the exact start of the exported range
+          const initialChoreo = evaluateChoreography(this.genome, win.startSec, this.duration || 180);
+          this.currentPalette = {
+            baseBg: { ...initialChoreo.targetPalette.baseBg },
+            shadowTint: { ...initialChoreo.targetPalette.shadowTint },
+            primary: { ...initialChoreo.targetPalette.primary },
+            secondary: { ...initialChoreo.targetPalette.secondary },
+            accent: { ...initialChoreo.targetPalette.accent },
+            highlight: { ...initialChoreo.targetPalette.highlight },
+            ink: { ...initialChoreo.targetPalette.ink },
+          };
+          this.rawTime = win.startSec;
+          this.flowTime = 0;
+          this.lumSampleFrame = 0;
+          this.crossfadeAlpha = 0;
+          this.post.clearTrails();
+
+          const result = await runOfflineWebCodecsExport({
+            canvas: this.outCanvas,
+            width: dims.width,
+            height: dims.height,
+            fps: config.fps,
+            videoBitrate: bitrate,
+            audioBuffer: this.decodedAudioBuffer,
+            startSec: win.startSec,
+            endSec: win.endSec,
+            audioFrames: analysis.frames,
+            target,
+            signal: abortController.signal,
+            renderFrame: (_frameIndex, trackTimeSec, dtSec, audioFrame) => {
+              this.renderDeterministicFrame(trackTimeSec, dtSec, audioFrame, audioFrame.freqData);
+            },
+            onProgress: (p) => {
+              if (!this.isExportCancelled) {
+                this.callbacks.onExportProgress?.(p);
+              }
+            },
+          });
+
+          if (!this.isExportCancelled && !abortController.signal.aborted) {
+            const url = URL.createObjectURL(result.blob);
+            const aspectTag = this.aspectRatio.replace(':', 'x');
+            this.callbacks.onRecordingComplete?.({
+              url,
+              filename: `visualist-${aspectTag}-${config.resolution}-${config.quality}-${Date.now()}.${result.extension}`,
+              sizeBytes: result.blob.size,
+              durationSec: result.durationSec,
+              width: dims.width,
+              height: dims.height,
+              fps: config.fps,
+              quality: config.quality,
+              mimeType: result.mimeType,
+              mode: result.mode,
+            });
+          }
+          return true;
+        } catch (err) {
+          const isAbort =
+            this.isExportCancelled ||
+            abortController.signal.aborted ||
+            (err instanceof DOMException && err.name === 'AbortError');
+          if (!isAbort) {
+            this.callbacks.onRecordingError?.(
+              err instanceof Error ? err.message : 'Offline WebCodecs export failed.',
+            );
+          }
+          return false;
+        } finally {
+          this.restoreAfterExport();
+        }
+      }
+    }
+
+    // 2. Fallback path: MediaRecorder (used only when WebCodecs isn't supported in this browser)
+    const { mimeType, extension } = pickSupportedVideoMime();
+    this.exportMime = mimeType;
+    this.exportExt = extension;
+    this.lastFallbackProgressMs = 0;
+
     try {
       await this.unlockAudioContext();
+      this.applyExportCanvasDims(config);
 
-      // Switch temporarily to independent export quality profile & exact target dimensions
-      const dims = getExportDimensions(this.aspectRatio, config.resolution);
-      this.exportWidthLabel = dims.width;
-      this.exportHeightLabel = dims.height;
-      this.profile = getExportRenderProfile(this.deviceTier, config.quality);
-      this.width = dims.width;
-      this.height = dims.height;
-      this.outCanvas.width = dims.width;
-      this.outCanvas.height = dims.height;
-      this.compCanvas.width = dims.width;
-      this.compCanvas.height = dims.height;
-      this.post.clearTrails();
-
-      // Position audio deterministically at startSec and disable looping during capture
       if (this.audioEl) {
         this.audioEl.loop = false;
         this.audioEl.currentTime = win.startSec;
@@ -576,13 +778,12 @@ export class GenomeEngine {
       }
 
       const videoStream = this.outCanvas.captureStream(config.fps);
-      const tracks = [...videoStream.getVideoTracks()];
+      const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
       const audioStream = this.mediaDest?.stream;
       if (audioStream && audioStream.getAudioTracks().length > 0) {
         tracks.push(...audioStream.getAudioTracks());
       }
       const combined = new MediaStream(tracks);
-      const bitrate = getExportBitrate(config.quality, config.resolution, config.fps);
       const rec = new MediaRecorder(
         combined,
         mimeType ? { mimeType, videoBitsPerSecond: bitrate } : { videoBitsPerSecond: bitrate },
@@ -625,6 +826,7 @@ export class GenomeEngine {
             fps: fTag,
             quality: qTag,
             mimeType: mime,
+            mode: 'mediarecorder',
           });
         }
       };
@@ -637,6 +839,11 @@ export class GenomeEngine {
         elapsedSec: 0,
         totalSec: win.lengthSec,
         mimeType: mimeType || 'video/webm',
+        frameIndex: 0,
+        totalFrames,
+        phase: 'rendering',
+        mode: 'mediarecorder',
+        etaSec: win.lengthSec,
       });
       return true;
     } catch (err) {
@@ -650,13 +857,17 @@ export class GenomeEngine {
 
   cancelExport(): void {
     this.isExportCancelled = true;
+    if (this.exportAbortController) {
+      this.exportAbortController.abort();
+      this.exportAbortController = null;
+    }
     if (this.recorder && this.isRecording) {
       try {
         this.recorder.stop();
       } catch {
         this.restoreAfterExport();
       }
-    } else if (this.exportSnapshot) {
+    } else if (!this.isOfflineExporting && this.exportSnapshot) {
       this.restoreAfterExport();
     }
   }
@@ -710,16 +921,26 @@ export class GenomeEngine {
       this.audioEl?.pause();
     }
 
-    // Deterministic export stop & progress report
-    if (this.isRecording) {
+    // Deterministic fallback progress report (throttled ~15 Hz)
+    if (this.isRecording && !this.isOfflineExporting) {
       const total = Math.max(0.5, this.exportEndSec - this.exportStartSec);
       const elapsed = Math.max(0, Math.min(total, curTime - this.exportStartSec));
-      this.callbacks.onExportProgress?.({
-        progress: elapsed / total,
-        elapsedSec: elapsed,
-        totalSec: total,
-        mimeType: this.exportMime || 'video/webm',
-      });
+      const totalFrames = Math.max(1, Math.round(total * this.exportFpsLabel));
+      const frameIndex = Math.min(totalFrames, Math.round(elapsed * this.exportFpsLabel));
+      if (nowMs - this.lastFallbackProgressMs >= 65 || curTime >= this.exportEndSec - 0.03) {
+        this.lastFallbackProgressMs = nowMs;
+        this.callbacks.onExportProgress?.({
+          progress: elapsed / total,
+          elapsedSec: elapsed,
+          totalSec: total,
+          mimeType: this.exportMime || 'video/webm',
+          frameIndex,
+          totalFrames,
+          phase: 'rendering',
+          mode: 'mediarecorder',
+          etaSec: Math.max(0, total - elapsed),
+        });
+      }
       if (curTime >= this.exportEndSec - 0.03 || this.audioEl?.ended) {
         this.stopRecording();
       }
@@ -736,7 +957,61 @@ export class GenomeEngine {
       isPlaying,
     );
 
-    // 2. Section-aware timeline choreography & smooth 60fps palette lerp
+    const { choreo, accentHex, mid } = this.drawCompositeFrame(curTime, dt, rx, this.freqData, false);
+
+    // 6. FPS & throttled HUD telemetry (~8 Hz via reused scratch object)
+    this.fpsFrames++;
+    if (nowMs - this.fpsStartMs >= 500) {
+      this.fps = Math.round((this.fpsFrames * 1000) / (nowMs - this.fpsStartMs));
+      this.fpsFrames = 0;
+      this.fpsStartMs = nowMs;
+    }
+
+    if (nowMs - this.lastTelemetryMs >= 120 && this.callbacks.onTelemetry) {
+      this.lastTelemetryMs = nowMs;
+      const tel = this.scratchTelemetry;
+      tel.fps = this.fps;
+      tel.bpm = rx.bpm;
+      tel.section = choreo.section;
+      tel.progress = this.duration > 0 ? Math.min(1, curTime / this.duration) : 0;
+      tel.currentTime = curTime;
+      tel.duration = this.duration;
+      tel.isPlaying = isPlaying;
+      tel.recording = this.isRecording;
+      tel.sub = rx.sub;
+      tel.mid = mid;
+      tel.air = rx.air;
+      tel.accentHex = accentHex;
+      tel.deviceTier = this.deviceTier;
+      tel.qualityMode = this.qualityMode;
+      tel.resolvedTier = this.profile.resolvedTier;
+      tel.stepLevel = this.profile.stepLevel;
+      this.callbacks.onTelemetry(tel);
+    }
+  }
+
+  /**
+   * Renders a single frame strictly from explicit time, delta, and pre-computed audio data.
+   * Never reads wall-clock time or mutates React state.
+   */
+  renderDeterministicFrame(
+    timeSec: number,
+    dtSec: number,
+    rx: ReactorSnapshot,
+    freqData: Uint8Array,
+  ): void {
+    this.rawTime += dtSec;
+    this.drawCompositeFrame(timeSec, dtSec, rx, freqData, true);
+  }
+
+  private drawCompositeFrame(
+    curTime: number,
+    dt: number,
+    rx: ReactorSnapshot,
+    freqData: Uint8Array,
+    isExportFrame: boolean,
+  ): { choreo: ReturnType<typeof evaluateChoreography>; accentHex: string; mid: number } {
+    // 2. Section-aware timeline choreography & smooth palette lerp
     const choreo = evaluateChoreography(this.genome, curTime, this.duration || 180);
     const lerpSpeed = Math.min(1, dt * (2.1 + rx.dropEnergy * 3.5));
     this.currentPalette = lerpChromaticPalette(this.currentPalette, choreo.targetPalette, lerpSpeed);
@@ -787,6 +1062,7 @@ export class GenomeEngine {
     env.dt = dt;
     env.beatPulse = rx.beatPulse;
     env.dropPulse = rx.dropEnergy;
+    env.freqData = freqData;
     env.colorDynamics = cd;
     env.typography = this.resolvedTypography;
     env.showText = this.textOverlay.visible;
@@ -846,7 +1122,8 @@ export class GenomeEngine {
 
     // 5a. Dedicated foreground typography composite pass ABOVE all background noise & wireframes
     if (renderTypoOnTop && activeTypoLayer) {
-      if (hasHeadlineText && this.sampleCtx && this.lumSampleFrame++ % 3 === 0) {
+      const lumStride = isExportFrame ? 6 : 3;
+      if (hasHeadlineText && this.sampleCtx && this.lumSampleFrame++ % lumStride === 0) {
         const lineCount = this.resolvedTypography.headline
           .replace(/\\n/gi, '\n')
           .split(/\r?\n/)
@@ -875,8 +1152,8 @@ export class GenomeEngine {
       this.post.applyForegroundFinish(pc);
     }
 
-    // 5b. Smooth eased cross-fade during preset/genome swaps
-    if (this.crossfadeAlpha > 0.01) {
+    // 5b. Smooth eased cross-fade during live preset/genome swaps (never during export)
+    if (!isExportFrame && this.crossfadeAlpha > 0.01) {
       this.outCtx.save();
       this.outCtx.globalCompositeOperation = 'source-over';
       this.outCtx.globalAlpha = this.crossfadeAlpha * this.crossfadeAlpha;
@@ -885,35 +1162,7 @@ export class GenomeEngine {
       this.crossfadeAlpha = Math.max(0, this.crossfadeAlpha - dt * 2.4);
     }
 
-    // 6. FPS & throttled HUD telemetry (~8 Hz via reused scratch object)
-    this.fpsFrames++;
-    if (nowMs - this.fpsStartMs >= 500) {
-      this.fps = Math.round((this.fpsFrames * 1000) / (nowMs - this.fpsStartMs));
-      this.fpsFrames = 0;
-      this.fpsStartMs = nowMs;
-    }
-
-    if (nowMs - this.lastTelemetryMs >= 120 && this.callbacks.onTelemetry) {
-      this.lastTelemetryMs = nowMs;
-      const tel = this.scratchTelemetry;
-      tel.fps = this.fps;
-      tel.bpm = rx.bpm;
-      tel.section = choreo.section;
-      tel.progress = this.duration > 0 ? Math.min(1, curTime / this.duration) : 0;
-      tel.currentTime = curTime;
-      tel.duration = this.duration;
-      tel.isPlaying = isPlaying;
-      tel.recording = this.isRecording;
-      tel.sub = rx.sub;
-      tel.mid = sb.mid;
-      tel.air = rx.air;
-      tel.accentHex = rgbToHexStr(sp.accent);
-      tel.deviceTier = this.deviceTier;
-      tel.qualityMode = this.qualityMode;
-      tel.resolvedTier = this.profile.resolvedTier;
-      tel.stepLevel = this.profile.stepLevel;
-      this.callbacks.onTelemetry(tel);
-    }
+    return { choreo, accentHex: rgbToHexStr(sp.accent), mid: sb.mid };
   }
 
   dispose(): void {
@@ -935,6 +1184,8 @@ export class GenomeEngine {
       URL.revokeObjectURL(this.objectUrl);
       this.objectUrl = null;
     }
+    this.sourceFile = null;
+    this.decodedAudioBuffer = null;
     this.renderer.dispose();
     this.post.dispose();
     this.compCanvas.width = 0;

@@ -3,6 +3,7 @@ import { CheckCircle2, Download, Film, Pause, Play, RotateCcw, Square, X } from 
 import {
   clampExportRange,
   estimateExportSizeBytes,
+  formatExportModeLabel,
   formatExportSummaryLine,
   formatFileSize,
   formatTimeMMSS,
@@ -126,7 +127,23 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
   const pctDone = Math.round(Math.max(0, Math.min(1, exportProgress?.progress ?? 0)) * 100);
   const elapsedSec = exportProgress?.elapsedSec ?? 0;
   const totalSec = exportProgress?.totalSec ?? win.lengthSec;
-  const remainingSec = Math.max(0, totalSec - elapsedSec);
+  const frameIndex = exportProgress?.frameIndex ?? 0;
+  const totalFrames = exportProgress?.totalFrames ?? Math.max(1, Math.round(win.lengthSec * config.fps));
+  const phase = exportProgress?.phase ?? 'rendering';
+  const mode = exportProgress?.mode ?? 'webcodecs-mp4';
+  const modeLabel = formatExportModeLabel(mode);
+  const etaSec =
+    exportProgress?.etaSec !== undefined && exportProgress?.etaSec !== null
+      ? Math.max(0, Math.ceil(exportProgress.etaSec))
+      : phase === 'rendering'
+        ? null
+        : Math.max(0, Math.ceil(totalSec - elapsedSec));
+  const statusHeadline =
+    phase === 'analyzing'
+      ? 'Analyzing audio spectrum…'
+      : phase === 'finalizing'
+        ? 'Finalizing & muxing video…'
+        : `Rendering frame ${frameIndex} / ${totalFrames}`;
   void accentHex;
 
   return (
@@ -216,6 +233,12 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
               </div>
             </div>
 
+            {completedExport.mode && (
+              <div className="text-center telemetry-mono text-[9.5px] text-[#8E887E]">
+                Encoded via {formatExportModeLabel(completedExport.mode)}
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#F2EDE4]/[0.09] pt-4">
               <button
                 type="button"
@@ -256,10 +279,25 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
             </div>
 
             <div className="space-y-2.5 rounded-[4px] border border-[#F2EDE4]/[0.09] bg-[#0B0A09] p-4">
-              <div className="flex items-baseline justify-between">
+              <div className="flex items-center justify-between gap-2 pb-1">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-[3px] border px-2 py-0.5 telemetry-mono text-[9px] ${
+                    mode === 'mediarecorder'
+                      ? 'border-[#C9A96E]/45 bg-[#C9A96E]/10 text-[#C9A96E]'
+                      : 'border-[#F2EDE4]/[0.12] bg-[#131210] text-[#F2EDE4]/80'
+                  }`}
+                >
+                  {modeLabel}
+                </span>
+                <span className="telemetry-mono text-[9px] text-[#635E56]">
+                  {phase === 'analyzing' ? 'STEP 1/3' : phase === 'rendering' ? 'STEP 2/3' : 'STEP 3/3'}
+                </span>
+              </div>
+
+              <div className="flex items-baseline justify-between gap-2">
                 <span className="flex items-center gap-2 text-xs font-medium text-[#F2EDE4]">
                   <span className="h-2 w-2 rounded-full bg-[#E04F2E]" />
-                  Encoding frames &amp; audio…
+                  {statusHeadline}
                 </span>
                 <span className="font-[var(--font-mono)] text-xl font-medium text-[#F2EDE4] tabular-nums">
                   {pctDone}%
@@ -276,10 +314,18 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
               <div className="flex items-center justify-between pt-0.5 telemetry-mono text-[9.5px] text-[#8E887E]">
                 <span>
                   {formatTimeMMSS(elapsedSec)} / {formatTimeMMSS(totalSec)}
+                  {phase === 'rendering' ? ` · ${pctDone}%` : ''}
                 </span>
-                <span>~{Math.ceil(remainingSec)}s remaining</span>
+                <span>{etaSec !== null ? `~${etaSec}s remaining` : 'Estimating…'}</span>
               </div>
             </div>
+
+            {mode === 'mediarecorder' && (
+              <p className="rounded-[4px] border border-[#C9A96E]/30 bg-[#C9A96E]/8 px-3 py-2 text-[10.5px] leading-relaxed text-[#C9A96E]">
+                WebCodecs hardware encoding is unavailable in this browser, so Visualist is using the real-time
+                MediaRecorder fallback. Keep this tab focused for best smoothness.
+              </p>
+            )}
 
             <p className="text-[11px] leading-relaxed text-[#8E887E]">
               Export renders at your chosen quality independently of preview settings. Your previous preview tier and
