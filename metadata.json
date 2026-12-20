@@ -1,0 +1,6 @@
+{
+  "name": "KINOFORM",
+  "description": "AI-Directed Music Visualizer & Kinetic Typography Studio with five real-time visual worlds, cinematic post-processing, Web Audio reactivity, and Instagram Story export.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

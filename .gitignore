@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+
+# Build & runtime outputs
+build/
+dist/
+server.js
+coverage/
+.vercel/
+
+# Environment variables (never commit real secrets)
+.env*
+!.env.example
+
+# Editor & OS files
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.vscode/
+.idea/
+
+# Local tooling / temp artifacts
+.playwright-cli/
+.aistudio/

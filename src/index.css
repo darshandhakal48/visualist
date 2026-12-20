@@ -1,0 +1,228 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  /* Analog Mastering Console × Editorial Print Palette */
+  --color-obsidian: #0b0a09;
+  --color-charcoal: #131210;
+  --color-charcoal-deep: #0e0d0c;
+  --color-bone: #f2ede4;
+  --color-stone: #8e887e;
+  --color-stone-dim: #635e56;
+  --color-vermilion: #e04f2e;
+  --color-brass: #c9a96e;
+  --color-hairline: rgba(242, 237, 228, 0.09);
+  --color-hairline-strong: rgba(242, 237, 228, 0.2);
+
+  /* Intentional Editorial Font Pairing */
+  --font-editorial: "Instrument Serif", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Preserved Visualizer Canvas Typography */
+  --font-display: "Archivo", ui-sans-serif, system-ui, sans-serif;
+  --font-condensed: "Antonio", ui-sans-serif, system-ui, sans-serif;
+  --font-serif-editorial: "Bodoni Moda", Georgia, serif;
+
+  /* Restrained Console Easing */
+  --ease-console: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #0b0a09;
+    color: #f2ede4;
+    font-family: var(--font-sans);
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  * {
+    box-sizing: border-box;
+    border-color: rgba(242, 237, 228, 0.09);
+  }
+}
+
+/* Ultra-subtle fixed paper-grain / film-noise overlay strictly over UI chrome (zero feTurbulence cost) */
+.console-grain {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E%3Cg fill='%23f2ede4' fill-opacity='0.65'%3E%3Crect x='2' y='4' width='1' height='1'/%3E%3Crect x='11' y='2' width='1' height='1'/%3E%3Crect x='23' y='7' width='1' height='1'/%3E%3Crect x='37' y='3' width='1' height='1'/%3E%3Crect x='51' y='6' width='1' height='1'/%3E%3Crect x='59' y='1' width='1' height='1'/%3E%3Crect x='7' y='15' width='1' height='1'/%3E%3Crect x='19' y='13' width='1' height='1'/%3E%3Crect x='31' y='18' width='1' height='1'/%3E%3Crect x='43' y='14' width='1' height='1'/%3E%3Crect x='55' y='19' width='1' height='1'/%3E%3Crect x='4' y='27' width='1' height='1'/%3E%3Crect x='14' y='25' width='1' height='1'/%3E%3Crect x='28' y='29' width='1' height='1'/%3E%3Crect x='39' y='24' width='1' height='1'/%3E%3Crect x='49' y='30' width='1' height='1'/%3E%3Crect x='61' y='26' width='1' height='1'/%3E%3Crect x='9' y='37' width='1' height='1'/%3E%3Crect x='21' y='35' width='1' height='1'/%3E%3Crect x='33' y='40' width='1' height='1'/%3E%3Crect x='46' y='36' width='1' height='1'/%3E%3Crect x='57' y='41' width='1' height='1'/%3E%3Crect x='3' y='49' width='1' height='1'/%3E%3Crect x='16' y='47' width='1' height='1'/%3E%3Crect x='26' y='52' width='1' height='1'/%3E%3Crect x='38' y='48' width='1' height='1'/%3E%3Crect x='52' y='51' width='1' height='1'/%3E%3Crect x='60' y='46' width='1' height='1'/%3E%3Crect x='8' y='59' width='1' height='1'/%3E%3Crect x='19' y='57' width='1' height='1'/%3E%3Crect x='32' y='61' width='1' height='1'/%3E%3Crect x='44' y='58' width='1' height='1'/%3E%3Crect x='56' y='62' width='1' height='1'/%3E%3C/g%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 64px 64px;
+  opacity: 0.032;
+}
+
+/* Restrained physical button press */
+.tactile-btn {
+  transition:
+    background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 100ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tactile-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+/* Console hairline surface */
+.console-surface {
+  background-color: #131210;
+  border: 1px solid rgba(242, 237, 228, 0.09);
+}
+
+/* Subtle monospace telemetry convention */
+.telemetry-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* Precision hairline studio sliders */
+input[type="range"].studio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 18px;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].studio-slider:focus {
+  outline: none;
+}
+
+input[type="range"].studio-slider::-webkit-slider-runnable-track {
+  width: 100%;
+  height: 1px;
+  background: rgba(242, 237, 228, 0.2);
+}
+
+input[type="range"].studio-slider::-webkit-slider-thumb {
+  height: 10px;
+  width: 6px;
+  border-radius: 1px;
+  background: #f2ede4;
+  border: 1px solid #0b0a09;
+  -webkit-appearance: none;
+  margin-top: -4.5px;
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+input[type="range"].studio-slider:hover::-webkit-slider-thumb,
+input[type="range"].studio-slider:focus-visible::-webkit-slider-thumb {
+  background: #e04f2e;
+  transform: scale(1.15);
+}
+
+input[type="range"].studio-slider::-moz-range-track {
+  width: 100%;
+  height: 1px;
+  background: rgba(242, 237, 228, 0.2);
+}
+
+input[type="range"].studio-slider::-moz-range-thumb {
+  height: 10px;
+  width: 6px;
+  border-radius: 1px;
+  background: #f2ede4;
+  border: 1px solid #0b0a09;
+}
+
+/* Clean console scrollbar */
+.studio-scroll::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+.studio-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.studio-scroll::-webkit-scrollbar-thumb {
+  background: rgba(242, 237, 228, 0.14);
+  border-radius: 2px;
+}
+
+.studio-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(242, 237, 228, 0.26);
+}
+
+/* Hide horizontal scrollbar on mobile dock rail */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Clean Record Mode fading corner hint */
+@keyframes cleanHintFade {
+  0% {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  12% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  75% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}
+
+.clean-hint-fade {
+  animation: cleanHintFade 1.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Subtle panel entrance — instant readability with gentle lift */
+@keyframes consolePanelIn {
+  from {
+    opacity: 0.92;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.console-panel-in {
+  animation: consolePanelIn 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Sweeping hairline progress bar during track analysis */
+@keyframes hairlineSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.hairline-sweep {
+  animation: hairlineSweep 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

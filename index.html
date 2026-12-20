@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Visualist — AI Music Visualizer Studio</title>
+    <meta
+      name="description"
+      content="Turn any audio track into an AI-directed music visualizer with dynamic color choreography, 9:16 story framing, and high-quality section export."
+    />
+    <meta name="author" content="Darshan Dhakal" />
+    <meta name="theme-color" content="#0B0A09" />
+
+    <!-- Toggle robots to noindex,nofollow during private testing (also update public/robots.txt) -->
+    <!-- <meta name="robots" content="noindex,nofollow" /> -->
+
+    <!-- Update canonical to your final Vercel or custom production domain before launch -->
+    <link rel="canonical" href="https://visualist.studio/" />
+
+    <!-- Favicon, App Icons & Web Manifest -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Visualist" />
+    <meta property="og:title" content="Visualist — AI Music Visualizer Studio" />
+    <meta
+      property="og:description"
+      content="Turn any audio track into an AI-directed music visualizer with dynamic color choreography, 9:16 story framing, and high-quality section export. Audio stays local in your browser."
+    />
+    <meta property="og:image" content="/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Visualist — a personal audio-visual studio" />
+
+    <!-- Twitter / X Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Visualist — AI Music Visualizer Studio" />
+    <meta
+      name="twitter:description"
+      content="Turn any audio track into an AI-directed music visualizer with dynamic color choreography, 9:16 story framing, and high-quality section export."
+    />
+    <meta name="twitter:image" content="/og-image.png" />
+
+    <!-- Structured Data (JSON-LD) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Visualist",
+        "alternateName": "VT",
+        "applicationCategory": "MultimediaApplication",
+        "operatingSystem": "Web",
+        "description": "Turn any audio track into an AI-directed music visualizer with dynamic color choreography, 9:16 story framing, and high-quality section export. Includes up to 2 free AI-directed generations on a shared key plus optional bring-your-own Gemini API key stored strictly in your browser. Uploaded audio is decoded and processed locally.",
+        "browserRequirements": "Requires a modern browser with Web Audio API and WebGL support.",
+        "author": {
+          "@type": "Person",
+          "name": "Darshan Dhakal",
+          "sameAs": ["https://www.instagram.com/muktinath_darsan"]
+        },
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD",
+          "description": "Free tier with up to 2 AI-directed generations per browser and optional personal Gemini API key for unlimited directing."
+        }
+      }
+    </script>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Antonio:wght@400;600;700&family=Archivo:ital,wdth,wght@0,100..125,400..900;1,100..125,700&family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..900;1,6..96,600&family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-[#0B0A09] text-[#F2EDE4] antialiased selection:bg-[#E04F2E] selection:text-[#F2EDE4] overflow-hidden">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

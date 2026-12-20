@@ -1,0 +1,10 @@
+# Public launch crawl rules for Visualist.
+# To block indexing during private testing, replace "Allow: /" below with:
+#   Disallow: /
+# And add <meta name="robots" content="noindex,nofollow"> in index.html.
+
+User-agent: *
+Allow: /
+
+# Update this URL to your final production domain before launch:
+Sitemap: https://visualist.studio/sitemap.xml

@@ -1,0 +1,21 @@
+{
+  "name": "Visualist — AI Music Visualizer Studio",
+  "short_name": "Visualist",
+  "description": "Turn any audio track into an AI-directed music visualizer with dynamic color choreography, 9:16 story framing, and high-quality section export.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B0A09",
+  "theme_color": "#0B0A09",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}
