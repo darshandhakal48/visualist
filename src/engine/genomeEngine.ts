@@ -27,7 +27,7 @@ import {
   decodeAudioFileToBuffer,
   extractAudioBufferChannels,
   mixdownToMono,
-  precomputeAudioFrames,
+  precomputeAudioFramesAsync,
 } from './offlineAudioAnalyzer';
 import {
   probeWebCodecsExportTarget,
@@ -677,13 +677,32 @@ export class GenomeEngine {
 
           const channels = extractAudioBufferChannels(this.decodedAudioBuffer);
           const mono = mixdownToMono(channels);
-          const analysis = precomputeAudioFrames(
+          const analysis = await precomputeAudioFramesAsync(
             mono,
             this.decodedAudioBuffer.sampleRate,
             win.startSec,
             win.endSec,
             config.fps,
             this.scratchBands.bpm || 120,
+            {
+              signal: abortController.signal,
+              chunkBudgetMs: 14,
+              onProgress: (p01, frameIdx, framesTotal) => {
+                if (!this.isExportCancelled) {
+                  this.callbacks.onExportProgress?.({
+                    progress: p01 * 0.08, // Reserve first 8% for audio analysis phase
+                    elapsedSec: 0,
+                    totalSec: win.lengthSec,
+                    mimeType: target.mimeType,
+                    frameIndex: frameIdx,
+                    totalFrames: framesTotal,
+                    phase: 'analyzing',
+                    mode: target.mode,
+                    etaSec: null,
+                  });
+                }
+              },
+            },
           );
 
           // Reset deterministic animation state to the exact start of the exported range
@@ -1084,7 +1103,14 @@ export class GenomeEngine {
     if (
       !activeTypoLayer &&
       ov.visible &&
-      (ov.headline !== null || ov.subtext !== null || ov.layout !== null || ov.fontStyle !== null)
+      (ov.headline !== null ||
+        ov.line1 !== null ||
+        ov.line2 !== null ||
+        ov.subtext !== null ||
+        ov.layout !== null ||
+        ov.fontStyle !== null ||
+        ov.line1Font !== null ||
+        ov.line2Font !== null)
     ) {
       activeTypoLayer = this.fallbackTextLayer;
     }

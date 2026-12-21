@@ -1,6 +1,11 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Eye, EyeOff, RotateCcw, Type, X } from 'lucide-react';
-import type { GenomeTypography, TextBlendChoice, TextOverlaySettings } from '../engine/genome';
+import {
+  splitHeadlineLines,
+  type GenomeTypography,
+  type TextBlendChoice,
+  type TextOverlaySettings,
+} from '../engine/genome';
 import type { FontStyle } from '../engine/presets';
 import {
   defaultOutlineForBlendMode,
@@ -41,12 +46,23 @@ export const TextOverlayPopover: React.FC<TextOverlayPopoverProps> = ({
   onReset,
   onClose,
 }) => {
+  const [activeLineTab, setActiveLineTab] = useState<1 | 2>(1);
   if (!open) return null;
 
-  const displayHeadline = settings.headline !== null ? settings.headline : genomeTypography.headline;
+  const [baseL1, baseL2] = splitHeadlineLines(genomeTypography.headline);
+  const displayLine1 = settings.line1 !== null ? settings.line1 : (genomeTypography.line1 ?? baseL1);
+  const displayLine2 = settings.line2 !== null ? settings.line2 : (genomeTypography.line2 ?? baseL2);
+  const activeLineText = activeLineTab === 1 ? displayLine1 : displayLine2;
+  const activeLineSize =
+    activeLineTab === 1
+      ? (settings.line1Size ?? genomeTypography.line1Size ?? 1)
+      : (settings.line2Size ?? genomeTypography.line2Size ?? 1);
+  const activeLineFont =
+    activeLineTab === 1
+      ? (settings.line1Font ?? settings.fontStyle ?? genomeTypography.line1Font ?? genomeTypography.fontStyle)
+      : (settings.line2Font ?? settings.fontStyle ?? genomeTypography.line2Font ?? genomeTypography.fontStyle);
   const displaySubtext = settings.subtext !== null ? settings.subtext : genomeTypography.subtext;
   const activeLayout = settings.layout ?? genomeTypography.layout;
-  const activeFont = settings.fontStyle ?? genomeTypography.fontStyle;
 
   const activeBlendChoice: TextBlendChoice =
     settings.textBlendMode ?? genomeTypography.blendMode ?? 'auto';
@@ -60,6 +76,12 @@ export const TextOverlayPopover: React.FC<TextOverlayPopoverProps> = ({
 
   const hasEdits =
     settings.headline !== null ||
+    settings.line1 !== null ||
+    settings.line2 !== null ||
+    settings.line1Size !== null ||
+    settings.line2Size !== null ||
+    settings.line1Font !== null ||
+    settings.line2Font !== null ||
     settings.subtext !== null ||
     settings.fontStyle !== null ||
     settings.layout !== null ||
@@ -91,11 +113,10 @@ export const TextOverlayPopover: React.FC<TextOverlayPopoverProps> = ({
             type="button"
             aria-pressed={!settings.visible}
             onClick={() => onChange({ ...settings, visible: !settings.visible })}
-            className={`tactile-btn inline-flex h-6 items-center gap-1 rounded-[4px] border px-2 telemetry-mono text-[9px] ${
-              settings.visible
+            className={`tactile-btn inline-flex h-6 items-center gap-1 rounded-[4px] border px-2 telemetry-mono text-[9px] ${settings.visible
                 ? 'border-[#F2EDE4]/[0.12] bg-[#0B0A09] text-[#F2EDE4] hover:border-[#F2EDE4]/30'
                 : 'border-[#C9A96E]/45 bg-[#C9A96E]/12 text-[#C9A96E]'
-            }`}
+              }`}
           >
             {settings.visible ? (
               <>
@@ -123,20 +144,97 @@ export const TextOverlayPopover: React.FC<TextOverlayPopoverProps> = ({
 
       {/* Editor fields */}
       <div className={`space-y-3 transition-opacity ${settings.visible ? 'opacity-100' : 'opacity-45'}`}>
-        <label className="block">
-          <span className="mb-1 flex items-center justify-between telemetry-mono text-[9.5px] text-[#8E887E]">
-            <span>Headline</span>
-            <span className="text-[#635E56]">2 lines max</span>
-          </span>
-          <textarea
-            rows={2}
-            value={displayHeadline}
-            onChange={(e) => onChange({ ...settings, visible: true, headline: e.target.value })}
-            placeholder="Leave empty to hide headline"
-            maxLength={64}
-            className="w-full resize-none rounded-[4px] border border-[#F2EDE4]/[0.1] bg-[#0B0A09] px-2.5 py-2 text-xs leading-snug text-[#F2EDE4] uppercase placeholder-[#635E56] outline-none transition-colors focus:border-[#C9A96E]/65"
+        {/* Compact L1 / L2 segmented tabs with independent text, size, and typeface */}
+        <div className="rounded-[4px] border border-[#F2EDE4]/[0.09] bg-[#0B0A09]/80 p-2.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="telemetry-mono text-[9.5px] text-[#8E887E]">Headline Lines</span>
+            <div className="grid grid-cols-2 gap-0.5 rounded-[4px] border border-[#F2EDE4]/[0.1] bg-[#131210] p-0.5">
+              {([1, 2] as const).map((n) => {
+                const active = activeLineTab === n;
+                return (
+                  <button
+                    key={n}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setActiveLineTab(n)}
+                    className={`tactile-btn rounded-[3px] px-3 py-0.5 font-[var(--font-mono)] text-[10px] font-medium ${active ? 'bg-[#F2EDE4] text-[#0B0A09]' : 'text-[#8E887E] hover:text-[#F2EDE4]'
+                      }`}
+                  >
+                    L{n}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <input
+            type="text"
+            aria-label={`Headline line ${activeLineTab}`}
+            value={activeLineText}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (activeLineTab === 1) {
+                onChange({ ...settings, visible: true, line1: val, line2: settings.line2 ?? displayLine2 });
+              } else {
+                onChange({ ...settings, visible: true, line1: settings.line1 ?? displayLine1, line2: val });
+              }
+            }}
+            placeholder={`Line ${activeLineTab} text (empty to hide)`}
+            maxLength={32}
+            className="h-8 w-full rounded-[4px] border border-[#F2EDE4]/[0.1] bg-[#131210] px-2.5 text-xs text-[#F2EDE4] uppercase placeholder-[#635E56] outline-none transition-colors focus:border-[#C9A96E]/65"
           />
-        </label>
+
+          <label className="block">
+            <span className="mb-0.5 flex items-center justify-between telemetry-mono text-[9px] text-[#8E887E]">
+              <span>L{activeLineTab} Size</span>
+              <span className="tabular-nums text-[#F2EDE4]">{Math.round(activeLineSize * 100)}%</span>
+            </span>
+            <input
+              type="range"
+              aria-label={`Line ${activeLineTab} font size`}
+              min={50}
+              max={160}
+              step={5}
+              value={Math.round(activeLineSize * 100)}
+              onChange={(e) => {
+                const nextScale = Number(e.target.value) / 100;
+                onChange(
+                  activeLineTab === 1
+                    ? { ...settings, visible: true, line1Size: nextScale }
+                    : { ...settings, visible: true, line2Size: nextScale },
+                );
+              }}
+              className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-[#F2EDE4]/12 accent-[#C9A96E]"
+            />
+          </label>
+
+          <div>
+            <span className="mb-1 block telemetry-mono text-[9px] text-[#8E887E]">L{activeLineTab} Typeface</span>
+            <div className="grid grid-cols-4 gap-0.5 rounded-[4px] border border-[#F2EDE4]/[0.09] bg-[#131210] p-0.5">
+              {FONT_OPTIONS.map((opt) => {
+                const active = activeLineFont === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      onChange(
+                        activeLineTab === 1
+                          ? { ...settings, visible: true, line1Font: opt.id }
+                          : { ...settings, visible: true, line2Font: opt.id },
+                      )
+                    }
+                    className={`tactile-btn rounded-[3px] py-1 text-[10px] font-medium ${active ? 'bg-[#F2EDE4] text-[#0B0A09]' : 'text-[#8E887E] hover:text-[#F2EDE4]'
+                      }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
 
         <label className="block">
           <span className="mb-1 block telemetry-mono text-[9.5px] text-[#8E887E]">Corner Caption</span>
@@ -162,32 +260,8 @@ export const TextOverlayPopover: React.FC<TextOverlayPopoverProps> = ({
                   type="button"
                   aria-pressed={active}
                   onClick={() => onChange({ ...settings, visible: true, layout: opt.id })}
-                  className={`tactile-btn rounded-[3px] py-1 text-[10px] font-medium ${
-                    active ? 'bg-[#F2EDE4] text-[#0B0A09]' : 'text-[#8E887E] hover:text-[#F2EDE4]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Font style selector */}
-        <div>
-          <span className="mb-1 block telemetry-mono text-[9.5px] text-[#8E887E]">Typeface</span>
-          <div className="grid grid-cols-4 gap-0.5 rounded-[4px] border border-[#F2EDE4]/[0.09] bg-[#0B0A09] p-0.5">
-            {FONT_OPTIONS.map((opt) => {
-              const active = activeFont === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => onChange({ ...settings, visible: true, fontStyle: opt.id })}
-                  className={`tactile-btn rounded-[3px] py-1 text-[10px] font-medium ${
-                    active ? 'bg-[#F2EDE4] text-[#0B0A09]' : 'text-[#8E887E] hover:text-[#F2EDE4]'
-                  }`}
+                  className={`tactile-btn rounded-[3px] py-1 text-[10px] font-medium ${active ? 'bg-[#F2EDE4] text-[#0B0A09]' : 'text-[#8E887E] hover:text-[#F2EDE4]'
+                    }`}
                 >
                   {opt.label}
                 </button>
@@ -213,9 +287,8 @@ export const TextOverlayPopover: React.FC<TextOverlayPopoverProps> = ({
                   textBeatDucking: null,
                 })
               }
-              className={`telemetry-mono text-[9px] transition-colors ${
-                activeBlendChoice === 'auto' ? 'text-[#F2EDE4]' : 'text-[#8E887E] hover:text-[#F2EDE4]'
-              }`}
+              className={`telemetry-mono text-[9px] transition-colors ${activeBlendChoice === 'auto' ? 'text-[#F2EDE4]' : 'text-[#8E887E] hover:text-[#F2EDE4]'
+                }`}
             >
               Auto
             </button>
@@ -241,11 +314,10 @@ export const TextOverlayPopover: React.FC<TextOverlayPopoverProps> = ({
                       textBeatDucking: preset.beatDucking,
                     })
                   }
-                  className={`tactile-btn rounded-[4px] border py-1 text-[10px] font-medium ${
-                    active
+                  className={`tactile-btn rounded-[4px] border py-1 text-[10px] font-medium ${active
                       ? 'border-[#C9A96E]/65 bg-[#C9A96E]/16 text-[#F2EDE4]'
                       : 'border-[#F2EDE4]/[0.09] bg-[#0B0A09] text-[#8E887E] hover:border-[#F2EDE4]/25 hover:text-[#F2EDE4]'
-                  }`}
+                    }`}
                 >
                   {preset.label}
                 </button>

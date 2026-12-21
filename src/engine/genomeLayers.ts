@@ -239,6 +239,11 @@ export class ComposableLayerRenderer {
 
   private echoCanvas: HTMLCanvasElement;
   private echoCtx: CanvasRenderingContext2D;
+  private orbitalCanvas: HTMLCanvasElement;
+  private orbitalCtx: CanvasRenderingContext2D;
+  private orbitalCacheKey = '';
+  private orbitalCacheSize = 0;
+  private orbitalBaseRadius = 0;
   private topoRows: Float32Array[] = [];
   private topoScroll = 0;
 
@@ -255,6 +260,8 @@ export class ComposableLayerRenderer {
   constructor() {
     this.echoCanvas = document.createElement('canvas');
     this.echoCtx = this.echoCanvas.getContext('2d')!;
+    this.orbitalCanvas = document.createElement('canvas');
+    this.orbitalCtx = this.orbitalCanvas.getContext('2d')!;
     this.resetTopo();
   }
 
@@ -913,22 +920,180 @@ export class ComposableLayerRenderer {
    * - Dark tinted outer shadow halo + ultra-thin dark backing stroke
    * - Forced source-over + high primary opacity (0.92–1.0)
    */
+  private quantizeChannel(v: number): number {
+    return Math.max(0, Math.min(255, Math.round(v / 8) * 8));
+  }
+
+  private renderOrbitalRingToCache(
+    line1: string,
+    line2: string,
+    font1: string,
+    font2: string,
+    size1Mult: number,
+    size2Mult: number,
+    baseSize: number,
+    baseRadius: number,
+    strokePx: number,
+    haloAlpha: number,
+    darkStrokeCss: string,
+    haloShadowCss: string,
+    inkCol: RgbColor,
+    secCol: RgbColor,
+    primaryAlpha: number,
+  ): void {
+    const qInk = `${this.quantizeChannel(inkCol.r)},${this.quantizeChannel(inkCol.g)},${this.quantizeChannel(inkCol.b)}`;
+    const qSec = `${this.quantizeChannel(secCol.r)},${this.quantizeChannel(secCol.g)},${this.quantizeChannel(secCol.b)}`;
+    const qAlpha = Math.round(primaryAlpha * 20) / 20;
+    const maxGlyphSize = Math.max(baseSize * size1Mult, baseSize * size2Mult);
+    const pad = Math.ceil(maxGlyphSize * 1.4 + strokePx * 3);
+    const canvasSize = Math.max(64, Math.ceil((baseRadius + pad) * 2));
+    const cacheKey = [
+      line1,
+      line2,
+      font1,
+      font2,
+      size1Mult.toFixed(2),
+      size2Mult.toFixed(2),
+      Math.round(baseSize),
+      Math.round(baseRadius),
+      strokePx.toFixed(1),
+      haloAlpha.toFixed(2),
+      qInk,
+      qSec,
+      qAlpha.toFixed(2),
+    ].join('|');
+
+    if (cacheKey === this.orbitalCacheKey && this.orbitalCacheSize === canvasSize) {
+      return;
+    }
+
+    this.orbitalCacheKey = cacheKey;
+    this.orbitalCacheSize = canvasSize;
+    this.orbitalBaseRadius = baseRadius;
+    if (this.orbitalCanvas.width !== canvasSize || this.orbitalCanvas.height !== canvasSize) {
+      this.orbitalCanvas.width = canvasSize;
+      this.orbitalCanvas.height = canvasSize;
+    }
+
+    const octx = this.orbitalCtx;
+    octx.clearRect(0, 0, canvasSize, canvasSize);
+    octx.save();
+    octx.translate(canvasSize * 0.5, canvasSize * 0.5);
+    octx.textAlign = 'center';
+    octx.textBaseline = 'middle';
+    octx.lineJoin = 'round';
+    octx.miterLimit = 2;
+
+    // Build glyph ring descriptors tagged with their line's font & size
+    const glyphs: Array<{ ch: string; lineIdx: 0 | 1; angle: number; isAccent: boolean }> = [];
+    const segs: Array<{ text: string; lineIdx: 0 | 1 }> = [];
+    if (line1) segs.push({ text: `${line1}  ·  `, lineIdx: 0 });
+    if (line2) segs.push({ text: `${line2}  ·  `, lineIdx: 1 });
+    if (segs.length === 0) {
+      octx.restore();
+      return;
+    }
+
+    const rawChars: Array<{ ch: string; lineIdx: 0 | 1 }> = [];
+    for (let rep = 0; rep < 2 && rawChars.length < 44; rep++) {
+      for (let s = 0; s < segs.length && rawChars.length < 44; s++) {
+        const seg = segs[s];
+        for (let c = 0; c < seg.text.length && rawChars.length < 44; c++) {
+          rawChars.push({ ch: seg.text[c], lineIdx: seg.lineIdx });
+        }
+      }
+    }
+
+    for (let i = 0; i < rawChars.length; i++) {
+      glyphs.push({
+        ch: rawChars[i].ch,
+        lineIdx: rawChars[i].lineIdx,
+        angle: (i / rawChars.length) * Math.PI * 2,
+        isAccent: i % 5 === 0,
+      });
+    }
+
+    const fontDecl1 = `700 ${baseSize * size1Mult}px ${font1}`;
+    const fontDecl2 = `700 ${baseSize * size2Mult}px ${font2}`;
+    const drawGlyphSet = (mode: 'stroke' | 'fill-ink' | 'fill-sec') => {
+      let currentFont = '';
+      for (let i = 0; i < glyphs.length; i++) {
+        const g = glyphs[i];
+        if (mode === 'fill-ink' && g.isAccent) continue;
+        if (mode === 'fill-sec' && !g.isAccent) continue;
+        const targetFont = g.lineIdx === 0 ? fontDecl1 : fontDecl2;
+        if (targetFont !== currentFont) {
+          octx.font = targetFont;
+          currentFont = targetFont;
+        }
+        const cos = Math.cos(g.angle);
+        const sin = Math.sin(g.angle);
+        // Equivalent to rotate(angle) + translate(0, -baseRadius) without save/restore per char
+        octx.setTransform(cos, sin, -sin, cos, canvasSize * 0.5 + sin * baseRadius, canvasSize * 0.5 - cos * baseRadius);
+        if (mode === 'stroke') {
+          octx.strokeText(g.ch, 0, 0);
+        } else {
+          octx.fillText(g.ch, 0, 0);
+        }
+      }
+    };
+
+    // Pass 1: single batched stroke/halo pass (zero per-char blend flushes!)
+    if (strokePx > 0.05) {
+      octx.globalCompositeOperation = 'source-over';
+      octx.strokeStyle = darkStrokeCss;
+      octx.lineWidth = strokePx * 1.4;
+      if (haloAlpha > 0.05) {
+        octx.shadowColor = haloShadowCss;
+        octx.shadowBlur = Math.max(4, maxGlyphSize * 0.16);
+      }
+      drawGlyphSet('stroke');
+      octx.shadowBlur = 0;
+    } else if (haloAlpha > 0.05) {
+      octx.globalCompositeOperation = 'source-over';
+      octx.shadowColor = haloShadowCss;
+      octx.shadowBlur = Math.max(4, maxGlyphSize * 0.16);
+      octx.fillStyle = `rgba(${qInk},${qAlpha})`;
+      drawGlyphSet('fill-ink');
+      octx.fillStyle = `rgba(${qSec},${qAlpha})`;
+      drawGlyphSet('fill-sec');
+      octx.shadowBlur = 0;
+    }
+
+    // Pass 2: batched primary ink glyphs, then accent glyphs (only 2 fillStyle changes total)
+    octx.globalCompositeOperation = 'source-over';
+    octx.fillStyle = `rgba(${qInk},${qAlpha})`;
+    drawGlyphSet('fill-ink');
+    octx.fillStyle = `rgba(${qSec},${qAlpha})`;
+    drawGlyphSet('fill-sec');
+    octx.restore();
+  }
+
   renderForegroundTypography(layer: GenomeLayer, env: LayerRenderEnv): void {
     const { ctx, width, height, rawTime, palette, typography, beatPulse, dropPulse, bpm } = env;
     if (env.showText === false) return;
     const reactive = bandValue(env.bands, layer.audioBand);
     const layerColor = pickColor(env.palette, layer.colorRole);
     const minDim = Math.min(width, height);
-    const lines = typography.headline
+    const fallbackLines = typography.headline
       .replace(/\\n/gi, '\n')
       .split(/\r?\n/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+      .map((s) => s.trim());
+    const resolvedL1 = (typography.line1 !== undefined ? typography.line1 : fallbackLines[0] ?? '').trim();
+    const resolvedL2 = (typography.line2 !== undefined ? typography.line2 : fallbackLines[1] ?? '').trim();
+    const lineEntries: Array<{ text: string; lineIdx: 0 | 1 }> = [];
+    if (resolvedL1) lineEntries.push({ text: resolvedL1, lineIdx: 0 });
+    if (resolvedL2) lineEntries.push({ text: resolvedL2, lineIdx: 1 });
+    const lines = lineEntries.map((e) => e.text);
     const showCornerMeta = env.showCornerMeta !== false;
     const hasSubtext = showCornerMeta && typography.subtext.trim().length > 0;
     if (lines.length === 0 && !showCornerMeta) return;
 
-    const font = getFontFamily(typography.fontStyle);
+    const font1 = getFontFamily(typography.line1Font ?? typography.fontStyle);
+    const font2 = getFontFamily(typography.line2Font ?? typography.fontStyle);
+    const size1Mult = Math.max(0.5, Math.min(1.6, typography.line1Size ?? 1));
+    const size2Mult = Math.max(0.5, Math.min(1.6, typography.line2Size ?? 1));
+    const font = font1;
     const layout = typography.layout;
 
     // 1. Resolve live Typography Integration & Blend parameters
@@ -997,43 +1162,42 @@ export class ComposableLayerRenderer {
       const haloShadowCss = rgbToCss(scrimTint, integration.haloAlpha);
 
       if (layout === 'orbital') {
-        ctx.save();
-        const text = `${lines.join('  ·  ')}  ·  `;
-        const size = Math.max(20, minDim * 0.054);
-        ctx.font = `700 ${size}px ${font}`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        const radius = minDim * (0.28 + reactive * 0.045) * layer.scale;
-        const chars = text.repeat(2).slice(0, 44).split('');
-        ctx.translate(width * 0.5, height * 0.5);
-        ctx.rotate(rawTime * 0.32 * layer.speed);
-        for (let i = 0; i < chars.length; i++) {
-          const a = (i / chars.length) * Math.PI * 2;
-          const col = i % 5 === 0 ? smartSecondary : smartInk;
+        const baseSize = Math.max(20, minDim * 0.054);
+        const baseRadius = minDim * 0.28 * layer.scale;
+        const radiusScale = 1 + (reactive * 0.045) / 0.28;
+        this.renderOrbitalRingToCache(
+          resolvedL1,
+          resolvedL2,
+          font1,
+          font2,
+          size1Mult,
+          size2Mult,
+          baseSize,
+          baseRadius,
+          strokePx,
+          integration.haloAlpha,
+          darkStrokeCss,
+          haloShadowCss,
+          smartInk,
+          smartSecondary,
+          primaryAlpha,
+        );
+        if (this.orbitalCacheSize > 0) {
           ctx.save();
-          ctx.rotate(a);
-          ctx.translate(0, -radius);
-          if (strokePx > 0.05) {
-            ctx.globalCompositeOperation = 'source-over';
-            ctx.strokeStyle = darkStrokeCss;
-            ctx.lineWidth = strokePx * 1.4;
-            ctx.strokeText(chars[i], 0, 0);
-          }
-          if (integration.haloAlpha > 0.05) {
-            ctx.shadowColor = haloShadowCss;
-            ctx.shadowBlur = Math.max(4, size * (0.14 + integration.depth * 0.2));
-          }
           ctx.globalCompositeOperation = glyphOp;
-          ctx.fillStyle = rgbToCss(col, primaryAlpha);
-          ctx.fillText(chars[i], 0, 0);
+          ctx.translate(width * 0.5, height * 0.5);
+          ctx.rotate(rawTime * 0.32 * layer.speed);
+          if (Math.abs(radiusScale - 1) > 0.002) {
+            ctx.scale(radiusScale, radiusScale);
+          }
+          const half = this.orbitalCacheSize * 0.5;
+          ctx.drawImage(this.orbitalCanvas, -half, -half, this.orbitalCacheSize, this.orbitalCacheSize);
           ctx.restore();
         }
-        ctx.restore();
       } else if (layout === 'ribbon') {
         const rows = 3;
         const bandH = minDim * 0.22;
-        const fontSize = minDim * 0.14;
-        ctx.font = `800 ${fontSize}px ${font}`;
+        const baseFontSize = minDim * 0.14;
         ctx.textBaseline = 'middle';
         ctx.textAlign = 'left';
 
@@ -1050,7 +1214,11 @@ export class ComposableLayerRenderer {
         const ribbonInk = ribbonPair.ink;
 
         for (let r = 0; r < rows; r++) {
-          const phrase = `${lines[r % lines.length]}   /   `;
+          const entry = lineEntries[r % lineEntries.length];
+          const phrase = `${entry.text}   /   `;
+          const rowFont = entry.lineIdx === 0 ? font1 : font2;
+          const rowSize = baseFontSize * (entry.lineIdx === 0 ? size1Mult : size2Mult);
+          ctx.font = `800 ${rowSize}px ${rowFont}`;
           const uw = Math.max(120, ctx.measureText(phrase).width);
           const dir = r % 2 === 0 ? 1 : -1;
           const shift = ((rawTime * 110 * layer.speed * dir) % uw + uw) % uw;
@@ -1083,7 +1251,7 @@ export class ComposableLayerRenderer {
               }
               if (integration.haloAlpha > 0.05) {
                 ctx.shadowColor = haloShadowCss;
-                ctx.shadowBlur = Math.max(5, fontSize * (0.06 + integration.depth * 0.1));
+                ctx.shadowBlur = Math.max(5, rowSize * (0.06 + integration.depth * 0.1));
               }
               ctx.globalCompositeOperation = glyphOp;
               ctx.fillStyle = rgbToCss(r === 0 ? smartInk : smartSecondary, primaryAlpha * 0.9);
@@ -1094,17 +1262,20 @@ export class ComposableLayerRenderer {
           }
         }
       } else {
-        // Stack / Shear / GlyphField hero lockup
-        const fontSize = Math.min(height * 0.18, minDim * 0.22) * layer.scale;
-        ctx.font = `900 ${fontSize}px ${font}`;
+        // Stack / Shear / GlyphField hero lockup with per-line font style & size
+        const baseFontSize = Math.min(height * 0.18, minDim * 0.22) * layer.scale;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        const lineH = fontSize * 1.02;
-        const startY = height * 0.5 - ((lines.length - 1) * lineH) * 0.5;
+        const lineH = baseFontSize * 1.02;
+        const startY = height * 0.5 - ((lineEntries.length - 1) * lineH) * 0.5;
         const tintB = shiftRgbHue(smartGlow, 150, 1.05, 1.05);
 
-        for (let i = 0; i < lines.length; i++) {
-          const text = lines[i];
+        for (let i = 0; i < lineEntries.length; i++) {
+          const entry = lineEntries[i];
+          const text = entry.text;
+          const lineFont = entry.lineIdx === 0 ? font1 : font2;
+          const fontSize = baseFontSize * (entry.lineIdx === 0 ? size1Mult : size2Mult);
+          ctx.font = `900 ${fontSize}px ${lineFont}`;
           const w = Math.max(1, ctx.measureText(text).width);
           const fit = Math.min(1, (width * 0.84) / w);
           const y = startY + i * lineH;
@@ -1251,6 +1422,9 @@ export class ComposableLayerRenderer {
     this.glInitAttempted = false;
     this.contextLost = false;
     this.echoCtx.clearRect(0, 0, this.echoCanvas.width, this.echoCanvas.height);
+    this.orbitalCtx.clearRect(0, 0, this.orbitalCanvas.width, this.orbitalCanvas.height);
+    this.orbitalCacheKey = '';
+    this.orbitalCacheSize = 0;
     this.resetTopo();
   }
 
@@ -1262,6 +1436,8 @@ export class ComposableLayerRenderer {
     this.resetResources();
     this.echoCanvas.width = 0;
     this.echoCanvas.height = 0;
+    this.orbitalCanvas.width = 0;
+    this.orbitalCanvas.height = 0;
   }
 }
 

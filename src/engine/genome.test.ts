@@ -220,7 +220,15 @@ test('resolveTypography applies custom edits, empty-string hides, and layout/fon
     layout: 'stack' as const,
   };
 
-  assert.deepEqual(resolveTypography(base, DEFAULT_TEXT_OVERLAY), base);
+  assert.deepEqual(resolveTypography(base, DEFAULT_TEXT_OVERLAY), {
+    ...base,
+    line1: 'MIDNIGHT',
+    line2: 'PULSE',
+    line1Size: 1,
+    line2Size: 1,
+    line1Font: 'brutalist',
+    line2Font: 'brutalist',
+  });
 
   const edited = resolveTypography(base, {
     ...DEFAULT_TEXT_OVERLAY,
@@ -233,6 +241,27 @@ test('resolveTypography applies custom edits, empty-string hides, and layout/fon
   assert.equal(edited.subtext, '');
   assert.equal(edited.layout, 'ribbon');
   assert.equal(edited.fontStyle, 'condensed');
+  assert.equal(edited.line1, 'NEON');
+  assert.equal(edited.line2, 'HORIZON');
+  assert.equal(edited.line1Font, 'condensed');
+  assert.equal(edited.line2Font, 'condensed');
+  // Independent per-line overrides
+  const splitEdited = resolveTypography(base, {
+    ...DEFAULT_TEXT_OVERLAY,
+    line1: 'SOLAR',
+    line2: 'DRIFT',
+    line1Size: 1.3,
+    line2Size: 0.75,
+    line1Font: 'serif',
+    line2Font: 'mono',
+  });
+  assert.equal(splitEdited.headline, 'SOLAR\nDRIFT');
+  assert.equal(splitEdited.line1, 'SOLAR');
+  assert.equal(splitEdited.line2, 'DRIFT');
+  assert.equal(splitEdited.line1Size, 1.3);
+  assert.equal(splitEdited.line2Size, 0.75);
+  assert.equal(splitEdited.line1Font, 'serif');
+  assert.equal(splitEdited.line2Font, 'mono');
   // Original base object must remain immutable
   assert.equal(base.headline, 'MIDNIGHT\nPULSE');
 });

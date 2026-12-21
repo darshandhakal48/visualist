@@ -22,7 +22,12 @@ export interface ExportConfig {
 }
 
 export type ExportPhase = 'analyzing' | 'rendering' | 'finalizing';
-export type ExportMode = 'webcodecs-mp4' | 'webcodecs-webm' | 'mediarecorder';
+export type ExportMode =
+  | 'webcodecs-worker-mp4'
+  | 'webcodecs-worker-webm'
+  | 'webcodecs-mp4'
+  | 'webcodecs-webm'
+  | 'mediarecorder';
 
 export interface ExportProgress {
   progress: number; // 0..1
@@ -51,6 +56,10 @@ export interface CompletedExportInfo {
 
 export function formatExportModeLabel(mode: ExportMode): string {
   switch (mode) {
+    case 'webcodecs-worker-mp4':
+      return 'WebCodecs Worker · MP4 (H.264/AAC)';
+    case 'webcodecs-worker-webm':
+      return 'WebCodecs Worker · WebM (VP9/Opus)';
     case 'webcodecs-mp4':
       return 'WebCodecs · MP4 (H.264/AAC)';
     case 'webcodecs-webm':

@@ -86,6 +86,15 @@ export interface GenomeTypography {
   subtext: string;
   fontStyle: FontStyle;
   layout: 'ribbon' | 'stack' | 'shear' | 'orbital' | 'glyphField';
+  /** Optional independent two-line typography fields (migrated from `headline` if absent). */
+  line1?: string;
+  line2?: string;
+  /** Per-line font size scale multipliers (0.5 .. 1.6, default 1.0). */
+  line1Size?: number;
+  line2Size?: number;
+  /** Per-line typeface overrides (default to `fontStyle`). */
+  line1Font?: FontStyle;
+  line2Font?: FontStyle;
   blendMode?: TextBlendMode; // default balanced shader-integrated mode ('screen' | 'overlay')
   opacity?: number; // 0..1 (default ~0.76–0.82 so glyphs sit inside the shader)
   depth?: number; // 0..1 (local scrim, edge feather, chromatic bleed/displacement)
@@ -100,6 +109,12 @@ export interface TextOverlaySettings {
   showCornerMeta: boolean; // controls bottom-left caption + bottom-right section/BPM badge
   fontStyle: FontStyle | null; // null = use active genome font
   layout: GenomeTypography['layout'] | null; // null = use active genome layout
+  line1: string | null; // null = inherit from base/headline line 1; '' = hide line 1
+  line2: string | null; // null = inherit from base/headline line 2; '' = hide line 2
+  line1Size: number | null; // null = 1.0; clamped 0.5..1.6
+  line2Size: number | null; // null = 1.0; clamped 0.5..1.6
+  line1Font: FontStyle | null; // null = inherit fontStyle
+  line2Font: FontStyle | null; // null = inherit fontStyle
   textBlendMode: TextBlendChoice | null; // null = follow active genome; 'auto' = luminance-adaptive blend
   textOpacity: number | null; // null = follow active genome; 0..1 override
   textDepth: number | null; // null = follow active genome; 0..1 override
@@ -114,6 +129,12 @@ export const DEFAULT_TEXT_OVERLAY: TextOverlaySettings = {
   showCornerMeta: true,
   fontStyle: null,
   layout: null,
+  line1: null,
+  line2: null,
+  line1Size: null,
+  line2Size: null,
+  line1Font: null,
+  line2Font: null,
   textBlendMode: null,
   textOpacity: null,
   textDepth: null,
@@ -122,18 +143,71 @@ export const DEFAULT_TEXT_OVERLAY: TextOverlaySettings = {
 };
 
 /**
+ * Splits a legacy single `headline` string into independent `[line1, line2]` fields
+ * without dropping existing presets or saved genomes.
+ */
+export function splitHeadlineLines(headline: string): [string, string] {
+  const parts = (headline || '')
+    .replace(/\\n/gi, '\n')
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  return [parts[0] ?? '', parts[1] ?? ''];
+}
+
+function clampLineSize(val: number | null | undefined, fallback = 1): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.max(0.5, Math.min(1.6, val));
+}
+
+/**
  * Pure helper merging user text overrides onto the active genome's typography without mutation.
  */
 export function resolveTypography(
   base: GenomeTypography,
   override: TextOverlaySettings | null | undefined,
 ): GenomeTypography {
-  if (!override) return base;
+  const [baseL1, baseL2] = splitHeadlineLines(base.headline);
+  const legacyBaseL1 = base.line1 !== undefined ? base.line1 : baseL1;
+  const legacyBaseL2 = base.line2 !== undefined ? base.line2 : baseL2;
+
+  if (!override) {
+    return {
+      ...base,
+      line1: legacyBaseL1,
+      line2: legacyBaseL2,
+      line1Size: clampLineSize(base.line1Size, 1),
+      line2Size: clampLineSize(base.line2Size, 1),
+      line1Font: base.line1Font ?? base.fontStyle,
+      line2Font: base.line2Font ?? base.fontStyle,
+    };
+  }
+
+  const baseFont = override.fontStyle ?? base.fontStyle;
+  const hasLineOverrides = override.line1 !== null || override.line2 !== null;
+  const [ovHL1, ovHL2] =
+    override.headline !== null ? splitHeadlineLines(override.headline) : [legacyBaseL1, legacyBaseL2];
+
+  const resolvedLine1 = override.line1 !== null ? override.line1 : ovHL1;
+  const resolvedLine2 = override.line2 !== null ? override.line2 : ovHL2;
+
+  const headline = hasLineOverrides
+    ? [resolvedLine1.trim(), resolvedLine2.trim()].filter(Boolean).join('\n')
+    : override.headline !== null
+      ? override.headline
+      : base.headline;
+
   const resolved: GenomeTypography = {
-    headline: override.headline !== null ? override.headline : base.headline,
+    headline,
     subtext: override.subtext !== null ? override.subtext : base.subtext,
-    fontStyle: override.fontStyle ?? base.fontStyle,
+    fontStyle: baseFont,
     layout: override.layout ?? base.layout,
+    line1: resolvedLine1,
+    line2: resolvedLine2,
+    line1Size: clampLineSize(override.line1Size ?? base.line1Size, 1),
+    line2Size: clampLineSize(override.line2Size ?? base.line2Size, 1),
+    line1Font: override.line1Font ?? base.line1Font ?? baseFont,
+    line2Font: override.line2Font ?? base.line2Font ?? baseFont,
   };
 
   const blend =

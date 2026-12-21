@@ -252,6 +252,127 @@ export function precomputeAudioFrames(
   };
 }
 
+export interface AsyncAudioAnalysisOptions {
+  signal?: AbortSignal;
+  /** Time budget in ms before yielding to keep the UI responsive (default 14ms). */
+  chunkBudgetMs?: number;
+  onProgress?: (progress01: number, frameIndex: number, totalFrames: number) => void;
+}
+
+function microYield(): Promise<void> {
+  if (typeof MessageChannel !== 'undefined') {
+    return new Promise((resolve) => {
+      const ch = new MessageChannel();
+      ch.port1.onmessage = () => resolve();
+      ch.port2.postMessage(null);
+    });
+  }
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/**
+ * Non-blocking chunked variant of `precomputeAudioFrames` that yields to the event loop
+ * whenever a work slice exceeds `chunkBudgetMs` (default ~14ms), keeping the tab responsive
+ * during long exports without adding nested setTimeout(0) timer clamps.
+ */
+export async function precomputeAudioFramesAsync(
+  monoPcm: Float32Array,
+  sampleRate: number,
+  startSec: number,
+  endSec: number,
+  fps: number,
+  seedBpm = 120,
+  options: AsyncAudioAnalysisOptions = {},
+): Promise<OfflineAudioAnalysis> {
+  ensureFftTables();
+
+  const { signal, chunkBudgetMs = 14, onProgress } = options;
+  const safeRate = Math.max(8000, sampleRate || 48000);
+  const safeFps = Math.max(1, fps);
+  const durationSec = Math.max(0.001, endSec - startSec);
+  const totalFrames = Math.max(1, Math.round(durationSec * safeFps));
+  const dtSec = 1 / safeFps;
+
+  const hann = fftHann!;
+  const re = new Float32Array(OFFLINE_FFT_SIZE);
+  const im = new Float32Array(OFFLINE_FFT_SIZE);
+  const invN = 1 / OFFLINE_FFT_SIZE;
+
+  const binBacking = new Uint8Array(totalFrames * OFFLINE_BIN_COUNT);
+  const reactor = new AudioReactor(OFFLINE_BIN_COUNT, seedBpm);
+  const frames: OfflineAudioFrame[] = new Array(totalFrames);
+
+  let sliceStartMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+
+  for (let i = 0; i < totalFrames; i++) {
+    if (signal?.aborted) {
+      throw new DOMException('Export cancelled by user.', 'AbortError');
+    }
+
+    const localTimeSec = i / safeFps;
+    const trackTimeSec = startSec + localTimeSec;
+    const centerSample = Math.round(trackTimeSec * safeRate);
+    const winStart = centerSample - (OFFLINE_FFT_SIZE >> 1);
+
+    for (let k = 0; k < OFFLINE_FFT_SIZE; k++) {
+      const idx = winStart + k;
+      const sample = idx >= 0 && idx < monoPcm.length ? monoPcm[idx] : 0;
+      re[k] = sample * hann[k];
+      im[k] = 0;
+    }
+
+    runFftInPlace(re, im);
+
+    const freqSlice = binBacking.subarray(i * OFFLINE_BIN_COUNT, (i + 1) * OFFLINE_BIN_COUNT);
+    for (let b = 0; b < OFFLINE_BIN_COUNT; b++) {
+      const mag = Math.hypot(re[b], im[b]) * invN;
+      const db = mag > 1e-10 ? 20 * Math.log10(mag) : MIN_DB;
+      const norm = (db - MIN_DB) * INV_DB_RANGE;
+      freqSlice[b] = norm <= 0 ? 0 : norm >= 1 ? 255 : Math.round(norm * 255);
+    }
+
+    const nowMs = localTimeSec * 1000;
+    const snap = reactor.processFrame(freqSlice, safeRate, dtSec, nowMs, true);
+
+    frames[i] = {
+      frameIndex: i,
+      localTimeSec,
+      freqData: freqSlice,
+      sub: snap.sub,
+      lowMid: snap.lowMid,
+      highMid: snap.highMid,
+      air: snap.air,
+      energy: snap.energy,
+      energyDelta: snap.energyDelta,
+      transient: snap.transient,
+      beatPulse: snap.beatPulse,
+      dropEnergy: snap.dropEnergy,
+      isBeat: snap.isBeat,
+      isDrop: snap.isDrop,
+      bpm: snap.bpm,
+      agcGain: snap.agcGain,
+    };
+
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (i === totalFrames - 1 || now - sliceStartMs >= chunkBudgetMs) {
+      onProgress?.((i + 1) / totalFrames, i + 1, totalFrames);
+      if (i < totalFrames - 1) {
+        await microYield();
+        sliceStartMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      }
+    }
+  }
+
+  return {
+    totalFrames,
+    fps: safeFps,
+    startSec,
+    endSec,
+    durationSec,
+    frames,
+  };
+}
+
 /**
  * Decodes an uploaded audio `File` into an `AudioBuffer` cleanly without leaving
  * lingering `AudioContext` instances behind.
